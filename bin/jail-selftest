@@ -1,0 +1,52 @@
+#!/bin/bash
+# Self-test of the per-session jail on the cloud VM (plan ~/.claude/plans/quick-read-delegation-passes.md). Run as root ON THE VM: sudo bash jail-selftest
+# It checks, with two throwaway users, what src/cloud/jail.ts ASSUMES and could not verify without the VM:
+#   T1 bwrap exists and the sudo-to-own-user launch works
+#   T2 a file bound onto a placeholder on the host AFTER the jail started becomes visible inside the running jail (mount propagation), read-only
+#   T3 the mirror folder, the other session's folder and the host's home are not visible inside the jail
+#   T4 the granted file cannot be written or unlinked from inside the jail
+# Prints PASS/FAIL per test and exits 1 if any failed. Removes everything it made.
+set -u
+ROOT=/srv/cgcp-selftest; MIRROR=$ROOT/original-sources; JAILS=$ROOT/jails
+UA=cjtest-a; UB=cjtest-b; fail=0
+ok(){ echo "PASS $1"; }; bad(){ echo "FAIL $1: $2"; fail=1; }
+cleanup(){ umount "$JAILS/$UA/sources/paper.txt" 2>/dev/null; pkill -u $UA 2>/dev/null; for u in $UA $UB; do userdel -r $u 2>/dev/null; done; rm -rf "$ROOT"; }
+trap cleanup EXIT
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+command -v bwrap >/dev/null || { apt-get install -y bubblewrap >/dev/null 2>&1 || dnf install -y bubblewrap >/dev/null 2>&1; }
+command -v bwrap >/dev/null && ok "T1 bwrap installed" || { bad "T1" "bubblewrap is not installed and could not be installed"; exit 1; }
+for u in $UA $UB; do id $u >/dev/null 2>&1 || useradd -M -s /usr/sbin/nologin $u; done
+mkdir -p "$MIRROR" "$JAILS/$UA/sources" "$JAILS/$UA/home" "$JAILS/$UB/sources" "$ROOT/work-a" "$ROOT/work-b"
+chown -R $UA "$JAILS/$UA" "$ROOT/work-a"; chown -R $UB "$JAILS/$UB" "$ROOT/work-b"
+echo "the whole original source" > "$MIRROR/web-0123456789abcdef.txt"; chmod 444 "$MIRROR/web-0123456789abcdef.txt"; chmod 755 "$MIRROR" "$ROOT" "$JAILS"; chmod 711 "$JAILS/$UA" "$JAILS/$UB"
+WORK=$ROOT/work-a
+# the jail of session A, started FIRST (the grant comes after): same flags as jailLaunch()
+OUT=$ROOT/inside.txt
+sudo -n -u $UA -- bwrap --unshare-all --share-net --die-with-parent --new-session --clearenv \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+  --proc /proc --dev /dev --tmpfs /tmp --bind "$JAILS/$UA/home" /home/session --bind "$WORK" "$WORK" --bind "$JAILS/$UA/sources" "$WORK/sources" \
+  --setenv HOME /home/session --setenv PATH /usr/bin:/bin --chdir "$WORK" \
+  -- /bin/bash -c '
+    sleep 4                                       # the host binds the file during this wait
+    echo "--- sources:"; ls -la sources 2>&1
+    echo "--- read:"; cat sources/paper.txt 2>&1
+    echo "--- write:"; (echo x >> sources/paper.txt) 2>&1 || echo WRITE-REFUSED
+    echo "--- unlink:"; rm -f sources/paper.txt 2>&1; test -e sources/paper.txt && echo STILL-THERE
+    echo "--- visibility:"
+    ls '"$MIRROR"' >/dev/null 2>&1 && echo MIRROR-VISIBLE || echo mirror-hidden
+    ls '"$JAILS/$UB"' >/dev/null 2>&1 && echo OTHER-VISIBLE || echo other-hidden
+    ls '"$JAILS/$UA"'/home >/dev/null 2>&1 && echo OWN-JAIL-ROOT-VISIBLE || echo jail-root-hidden
+    ls /home/user >/dev/null 2>&1 && echo HOME-VISIBLE || echo home-hidden
+    ls '"$ROOT"' 2>&1 | tr "\n" " "; echo
+  ' > "$OUT" 2>&1 &
+JP=$!
+sleep 1
+# the grant, after launch: exactly the commands of grantMount()
+install -m 0444 -o $UA /dev/null "$JAILS/$UA/sources/paper.txt" && mount --bind "$MIRROR/web-0123456789abcdef.txt" "$JAILS/$UA/sources/paper.txt" && mount -o remount,bind,ro "$JAILS/$UA/sources/paper.txt" || bad "grant" "the host-side mount commands failed"
+wait $JP
+cat "$OUT"
+grep -q "the whole original source" "$OUT" && ok "T2 the file bound after launch is visible inside the running jail" || bad "T2" "propagation did not reach the running jail (see output above); use the nsenter option"
+grep -q "WRITE-REFUSED" "$OUT" && ok "T4a the granted file cannot be written" || bad "T4a" "write was not refused"
+grep -q "STILL-THERE" "$OUT" && ok "T4b the granted file cannot be unlinked" || bad "T4b" "unlink was not refused"
+if grep -q -E "MIRROR-VISIBLE|OTHER-VISIBLE|OWN-JAIL-ROOT-VISIBLE|HOME-VISIBLE" "$OUT"; then bad "T3" "something outside the jail is visible"; else ok "T3 the mirror, the other session, the jail root and the host home are not visible"; fi
+exit $fail

@@ -1,0 +1,33 @@
+{
+  "name": "claude-in-gcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Host local Claude Code sessions on a Google Cloud VM, with an MCP server and a web UI.",
+  "bin": {
+    "agent-cloud-sync": "bin/agent-cloud-sync"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node scripts/test-capped.mjs",
+    "test:uncapped": "vitest run",
+    "daemon": "node dist/local/main.js",
+    "test:observe": "vitest run src/local/observe.service.test.ts src/local/observe.test.ts src/local/observe.hard.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.319",
+    "@fastify/static": "^10.1.10",
+    "@fastify/websocket": "^11.3.7",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "fastify": "^5.12.8",
+    "ws": "^8.18.0",
+    "zod": "^4.0.0",
+    "@anthropic-ai/sdk": ">=0.93.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.0",
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Fail-over for the claude-in-gcp daemon (http://127.0.0.1:18020). Run by claude-in-gcp-watchdog.timer every 30 s, and safe to run by hand.
+# 1) service not active (never started, stopped, failed): start it.  2) service active but the port does not answer 3 times in a row: restart it.
+set -u
+UNIT=claude-in-gcp
+URL=http://127.0.0.1:18020/
+STATE="${XDG_RUNTIME_DIR:-/tmp}/claude-in-gcp-watchdog.fails"
+if ! systemctl --user is-active --quiet "$UNIT"; then
+  systemctl --user reset-failed "$UNIT" 2>/dev/null
+  systemctl --user start "$UNIT"
+  echo 0 > "$STATE"; logger -t claude-in-gcp-watchdog "service was not active: started" 2>/dev/null; exit 0
+fi
+if curl -s -o /dev/null --max-time 5 "$URL"; then echo 0 > "$STATE"; exit 0; fi
+n=$(( $(cat "$STATE" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STATE"
+if [ "$n" -ge 3 ]; then systemctl --user restart "$UNIT"; echo 0 > "$STATE"; logger -t claude-in-gcp-watchdog "port silent 3 checks: restarted" 2>/dev/null; fi

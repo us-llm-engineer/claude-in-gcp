@@ -1,0 +1,21 @@
+#!/bin/bash
+# Installs the per-session jail's host side on the cloud VM (plan ~/.claude/plans/quick-read-delegation-passes.md, option A). Run from the local computer:
+#   bin/jail-provision            copies cgcp-jail-broker to the VM, installs it root-owned, adds the sudoers rule, creates the roots, checks the result
+# It changes nothing that already runs: the broker is not called until CGCP_JAIL=1 is set on the daemon.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd); SSHCFG="$HERE/../run/ssh_config"; HOST=cgcp-vm
+scp -F "$SSHCFG" -q "$HERE/cgcp-jail-broker" "$HERE/../cloud/launcher.py" "$HERE/../systemd/cgcp-launcher.service" "$HOST:/tmp/"
+ssh -F "$SSHCFG" "$HOST" 'set -eu
+  sudo install -d -m 0755 -o root -g root /usr/local/libexec /srv/cgcp /srv/cgcp/jails /srv/cgcp/original-sources
+  sudo install -m 0755 -o root -g root /tmp/cgcp-jail-broker /usr/local/libexec/cgcp-jail-broker
+  sudo install -m 0755 -o root -g root /tmp/launcher.py /usr/local/libexec/cgcp-launcher
+  sudo install -m 0644 -o root -g root /tmp/cgcp-launcher.service /etc/systemd/system/cgcp-launcher.service
+  sudo install -d -m 0755 /run/cgcp /etc/cgcp; sudo systemctl daemon-reload
+  # the service is enabled and started by cloud/provision.sh when CGCP_JAIL=1 (it writes /etc/cgcp/launcher.env first)
+  U=$(id -un)
+  echo "$U ALL=(root) NOPASSWD: /usr/local/libexec/cgcp-jail-broker plan *, /usr/local/libexec/cgcp-jail-broker ensure *, /usr/local/libexec/cgcp-jail-broker grant *" | sudo tee /etc/sudoers.d/cgcp-jail-broker >/dev/null
+  sudo chmod 0440 /etc/sudoers.d/cgcp-jail-broker; sudo visudo -cf /etc/sudoers.d/cgcp-jail-broker
+  # the propagation the per-session containers rely on: /srv must be a shared mount
+  echo "propagation of /srv: $(findmnt -no PROPAGATION -T /srv)"
+  sudo /usr/local/libexec/cgcp-jail-broker plan 11111111-aaaa-bbbb-cccc-000000000001'
+echo "jail host side installed (not used until CGCP_JAIL=1)"

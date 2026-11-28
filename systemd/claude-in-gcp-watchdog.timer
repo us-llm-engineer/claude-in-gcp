@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the claude-in-gcp daemon every 30 seconds
+
+[Timer]
+OnBootSec=20
+OnUnitActiveSec=30
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

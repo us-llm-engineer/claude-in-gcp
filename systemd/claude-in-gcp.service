@@ -1,0 +1,14 @@
+[Unit]
+Description=claude-in-gcp daemon
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=/opt/claude-in-gcp
+ExecStart=/usr/local/bin/node /opt/claude-in-gcp/dist/local/main.js
+Environment=CGCP_JAIL=1
+Environment=PATH=/usr/local/bin:/home/user/.local/bin:/usr/lib/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

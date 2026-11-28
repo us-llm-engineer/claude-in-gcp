@@ -1,0 +1,196 @@
+{
+ "file": {
+  "version": 1,
+  "hook_installed_at": "2026-11-14T00:00:00Z",
+  "updated_at": "2026-11-14T00:00:00Z",
+  "projects": {
+   "p1": {
+    "alias": "proj-one",
+    "creator": {
+     "session_id": "cre-1111",
+     "name": "lead (2)"
+    },
+    "members": [
+     {
+      "name": "coder-a",
+      "session_id": "id-a",
+      "location": "cloud",
+      "invited_at": "x",
+      "legacy": false
+     },
+     {
+      "name": "coder-b",
+      "session_id": "id-b",
+      "location": "local",
+      "invited_at": "x",
+      "legacy": false
+     },
+     {
+      "name": "coder-c",
+      "session_id": null,
+      "location": null,
+      "invited_at": "x",
+      "legacy": true
+     }
+    ],
+    "allow": [
+     {
+      "from": "coder-a",
+      "to": "coder-b"
+     }
+    ]
+   },
+   "p2": {
+    "alias": "proj-two",
+    "creator": {
+     "session_id": "cre-2222",
+     "name": "boss"
+    },
+    "members": [
+     {
+      "name": "worker",
+      "session_id": "id-w",
+      "location": "cloud",
+      "invited_at": "x",
+      "legacy": false
+     }
+    ],
+    "allow": []
+   }
+  }
+ },
+ "cases": [
+  {
+   "name": "member to its Creator by name",
+   "from": "id-a",
+   "to": "lead",
+   "allow": true
+  },
+  {
+   "name": "member to its Creator by name with (N)",
+   "from": "id-a",
+   "to": "lead (7)",
+   "allow": true
+  },
+  {
+   "name": "member to its Creator by session id",
+   "from": "id-a",
+   "to": "cre-1111",
+   "allow": true
+  },
+  {
+   "name": "Creator to a member by name",
+   "from": "cre-1111",
+   "to": "coder-a",
+   "allow": true
+  },
+  {
+   "name": "Creator to a member by id",
+   "from": "cre-1111",
+   "to": "id-b",
+   "allow": true
+  },
+  {
+   "name": "member to a member: not opened",
+   "from": "id-b",
+   "to": "coder-a",
+   "allow": false
+  },
+  {
+   "name": "member to a member: opened direction",
+   "from": "id-a",
+   "to": "coder-b",
+   "allow": true
+  },
+  {
+   "name": "opened direction is one way",
+   "from": "id-b",
+   "to": "coder-a",
+   "allow": false
+  },
+  {
+   "name": "opened direction, recipient by id",
+   "from": "id-a",
+   "to": "id-b",
+   "allow": true
+  },
+  {
+   "name": "member to an outsider",
+   "from": "id-a",
+   "to": "someone-else",
+   "allow": false
+  },
+  {
+   "name": "outsider to a member",
+   "from": "out-9",
+   "to": "coder-a",
+   "allow": false
+  },
+  {
+   "name": "outsider to a member by id",
+   "from": "out-9",
+   "to": "id-b",
+   "allow": false
+  },
+  {
+   "name": "outsider to outsider is free",
+   "from": "out-9",
+   "to": "stranger",
+   "allow": true
+  },
+  {
+   "name": "unresolved legacy member to the Creator",
+   "from": "unknown-id",
+   "to": "lead",
+   "allow": true
+  },
+  {
+   "name": "outsider to an unresolved legacy member",
+   "from": "out-9",
+   "to": "coder-c",
+   "allow": false
+  },
+  {
+   "name": "Creator to an unresolved legacy member",
+   "from": "cre-1111",
+   "to": "coder-c",
+   "allow": true
+  },
+  {
+   "name": "a member of another project is not checked by this one",
+   "from": "id-w",
+   "to": "boss",
+   "allow": true
+  },
+  {
+   "name": "worker to a coder of the other project",
+   "from": "id-w",
+   "to": "coder-a",
+   "allow": false
+  },
+  {
+   "name": "no sender id, recipient is a member",
+   "from": null,
+   "to": "coder-a",
+   "allow": false
+  },
+  {
+   "name": "no sender id, recipient is the Creator",
+   "from": null,
+   "to": "lead",
+   "allow": true
+  },
+  {
+   "name": "case does not matter",
+   "from": "id-a",
+   "to": "LEAD",
+   "allow": true
+  },
+  {
+   "name": "empty recipient never matches a member",
+   "from": "id-a",
+   "to": "",
+   "allow": false
+  }
+ ]
+}

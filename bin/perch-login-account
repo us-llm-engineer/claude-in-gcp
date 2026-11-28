@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Starts `perch login google` for one account of the group file, in that account's login folder (PERCH_CLI_AUTH_DIR), in the background.
+# Perch opens the sign-in page with xdg-open; a stand-in xdg-open writes the URL to run/perch-login/<label>.url instead, so the page can be finished in
+# any browser (the human's, or Playwright driving it). Perch waits about 2 minutes for the localhost callback. Never prints or reads a login file.
+#   bin/perch-login-account <label>      e.g. g1-2      -> prints the sign-in URL
+#   bin/perch-login-account <label> --check             -> prints the label and whether it is signed in as the group file's account
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GROUP="${PERCH_ACCOUNT_GROUP:-$ROOT/group_1.accounts.json}"
+label="${1:?usage: perch-login-account <label> [--check]}"
+read -r email dir < <(python3 -I - "$GROUP" "$label" <<'PY'
+import json, os, sys
+g = json.load(open(sys.argv[1]))
+a = next((a for a in g["accounts"] if a.get("label") == sys.argv[2]), None)
+if not a: sys.exit(f"no account {sys.argv[2]} in the group file")
+print(a["email"], os.path.expanduser(a["authDir"]))
+PY
+)
+PERCH="${PERCH_BIN:-$HOME/.local/bin/perch}"
+if [ "${2:-}" = "--check" ]; then
+  out=$(PERCH_CLI_AUTH_DIR="$dir" timeout 30 "$PERCH" status 2>&1 || true)
+  if grep -qiF "Signed in as $email" <<<"$out"; then echo "$label signed in as its group account"; elif grep -qi "Signed in" <<<"$out"; then echo "$label signed in as ANOTHER account"; else echo "$label not signed in"; fi
+  exit 0
+fi
+W="$ROOT/run/perch-login"; mkdir -p "$W/bin"; chmod 700 "$W"
+printf '#!/bin/sh\nprintf "%%s\\n" "$1" > "%s/%s.url"\n' "$W" "$label" > "$W/bin/xdg-open"; chmod 700 "$W/bin/xdg-open"
+rm -f "$W/$label.url"
+mkdir -p "$dir"; chmod 700 "$dir"
+PERCH_CLI_AUTH_DIR="$dir" PATH="$W/bin:$PATH" BROWSER="$W/bin/xdg-open" setsid nohup "$PERCH" login google > "$W/$label.log" 2>&1 < /dev/null &
+echo $! > "$W/$label.pid"
+for _ in $(seq 1 60); do [ -s "$W/$label.url" ] && break; sleep 0.5; done
+[ -s "$W/$label.url" ] || { echo "no sign-in URL yet; see $W/$label.log" >&2; exit 1; }
+cat "$W/$label.url"

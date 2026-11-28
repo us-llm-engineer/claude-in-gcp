@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Installs the Perch CLI the way Claude Code is installed on this computer: one folder per version under ~/.local/share/perch/versions/<version>
+# and a stable symlink ~/.local/bin/perch (Claude: ~/.local/share/claude/versions/<version> and ~/.local/bin/claude). The daemon runs ~/.local/bin/perch
+# with its own node, so it does not depend on which node an nvm shell has selected. Running it again with the same version changes nothing; a new
+# version is added beside the old ones and the symlink moves, so a bad release is rolled back by running it with the old version.
+#   usage: bin/install-perch [version]      (default: the newest perchai-cli on npm)
+set -euo pipefail
+ROOT="${PERCH_HOME:-$HOME/.local/share/perch}/versions"
+BIN_DIR="${PERCH_BIN_DIR:-$HOME/.local/bin}"
+VERSION="${1:-$(npm view perchai-cli version)}"
+case "$VERSION" in
+  [0-9]*.[0-9]*.[0-9]*) ;;
+  *) echo "install-perch: '$VERSION' is not a version like 2.4.126" >&2; exit 2 ;;
+esac
+case "$VERSION" in *[!0-9A-Za-z.-]*) echo "install-perch: '$VERSION' holds a character a version never has" >&2; exit 2 ;; esac
+command -v node >/dev/null || { echo "install-perch: node (22 or newer) is not on PATH" >&2; exit 1; }
+[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ] || { echo "install-perch: Perch needs node 22 or newer" >&2; exit 1; }
+DIR="$ROOT/$VERSION"
+ENTRY="$DIR/node_modules/perchai-cli/bin/perch"
+if [ ! -f "$ENTRY" ]; then
+  mkdir -p "$DIR"
+  npm install --prefix "$DIR" --no-audit --no-fund --omit=dev "perchai-cli@$VERSION" >&2
+fi
+[ -f "$ENTRY" ] || { echo "install-perch: npm did not leave $ENTRY" >&2; exit 1; }
+chmod 755 "$ENTRY"
+mkdir -p "$BIN_DIR"
+ln -sfn "$ENTRY" "$BIN_DIR/perch"
+echo "perch $VERSION -> $BIN_DIR/perch"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Read-only sshfs mount of the local shares (bin/cloud-shares, reverse forward on 127.0.0.1:2233)
+After=network-online.target
+
+[Service]
+ExecStartPre=/bin/sh -c 'mkdir -p /mnt/cgcp-shares; mountpoint -q /mnt/cgcp-shares || mount --bind /mnt/cgcp-shares /mnt/cgcp-shares; mount --make-rshared /mnt/cgcp-shares; mkdir -p /mnt/cgcp-shares/local'
+ExecStart=/usr/bin/sshfs -f -p 2233 -o ro,allow_other,reconnect,follow_symlinks,BatchMode=yes,ServerAliveInterval=15,ServerAliveCountMax=3,StrictHostKeyChecking=no,UserKnownHostsFile=/dev/null archive@127.0.0.1:/ /mnt/cgcp-shares/local
+ExecStopPost=-/bin/fusermount3 -uz /mnt/cgcp-shares/local
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target

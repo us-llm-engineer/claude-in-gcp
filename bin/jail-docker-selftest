@@ -1,0 +1,38 @@
+#!/bin/bash
+# Self-test of option A (one container per session) on the cloud VM: run as root ON THE VM: sudo bash jail-docker-selftest
+#   D1 a container with cap-drop ALL, its own uid, only its working folder and its own sources/ folder (bind-propagation=rslave) starts
+#   D2 a file bound read-only on the HOST after the container started becomes visible inside it
+#   D3 the granted file cannot be written or unlinked from inside; the mirror and another session's folder are not visible
+#   D4 after the host unbinds it (revoke), the file is gone inside the container
+# Uses an image that already exists on the VM (the session image, else any image). Removes everything it made.
+set -u
+ROOT=/srv/cgcp-dselftest; MIRROR=$ROOT/original-sources; JAILS=$ROOT/jails; fail=0
+ok(){ echo "PASS $1"; }; bad(){ echo "FAIL $1: $2"; fail=1; }
+cleanup(){ umount "$JAILS/a/sources/paper.txt" 2>/dev/null; docker rm -f cgcp-dtest-a >/dev/null 2>&1; rm -rf "$ROOT"; }
+trap cleanup EXIT
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+command -v docker >/dev/null || { bad D1 "docker is not installed on the VM"; exit 1; }
+IMG=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -v '<none>' | head -1); [ -n "$IMG" ] || { docker pull -q busybox >/dev/null 2>&1; IMG=busybox; }
+echo "image: $IMG"
+echo "host mount propagation of /srv: $(findmnt -no PROPAGATION -T /srv 2>/dev/null)"
+UID_A=23456
+mkdir -p "$MIRROR" "$JAILS/a/sources" "$JAILS/b/sources" "$ROOT/work-a"; chown -R $UID_A "$JAILS/a" "$ROOT/work-a"
+echo secret > "$ROOT/host-secret.txt"; chmod 644 "$ROOT/host-secret.txt"; echo "the whole original source" > "$MIRROR/web-0123456789abcdef.txt"; chmod 444 "$MIRROR/web-0123456789abcdef.txt"; chmod 755 "$ROOT" "$MIRROR" "$JAILS"
+docker run -d --rm --name cgcp-dtest-a --network host --user $UID_A:$UID_A --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 512m --tmpfs /tmp \
+  --mount type=bind,source=$ROOT/work-a,target=$ROOT/work-a \
+  --mount type=bind,source=$JAILS/a/sources,target=$ROOT/work-a/sources,bind-propagation=rslave \
+  --workdir $ROOT/work-a --entrypoint sleep "$IMG" 60 >/dev/null 2>&1 && ok "D1 the per-session container started (cap-drop ALL, own uid, two mounts)" || { bad D1 "docker run failed"; exit 1; }
+sleep 2; docker ps --format "{{.Names}}" | grep -q cgcp-dtest-a || { bad D1 "the container is not running"; exit 1; }
+# the grant after launch: the broker's commands, on the host
+install -m 0444 -o $UID_A /dev/null "$JAILS/a/sources/paper.txt" && mount --bind "$MIRROR/web-0123456789abcdef.txt" "$JAILS/a/sources/paper.txt" && mount -o remount,bind,ro "$JAILS/a/sources/paper.txt" || bad grant "the host-side mount commands failed"
+IN=$(docker exec cgcp-dtest-a sh -c "cat $ROOT/work-a/sources/paper.txt 2>&1")
+echo "inside: $IN"
+[ "$IN" = "the whole original source" ] && ok "D2 the file bound after launch is visible inside the running container" || bad D2 "not visible: propagation did not reach the container"
+W=$(docker exec cgcp-dtest-a sh -c "echo x >> $ROOT/work-a/sources/paper.txt" 2>&1); [ -n "$W" ] && ok "D3a the granted file cannot be written ($W)" || bad D3a "write was not refused"
+R=$(docker exec cgcp-dtest-a sh -c "rm -f $ROOT/work-a/sources/paper.txt 2>&1; test -e $ROOT/work-a/sources/paper.txt && echo STILL-THERE"); echo "$R" | grep -q STILL-THERE && ok "D3b the granted file cannot be unlinked" || bad D3b "unlink was not refused"
+V=$(docker exec cgcp-dtest-a sh -c "ls $MIRROR >/dev/null 2>&1 && echo MIRROR-VISIBLE; ls $JAILS/b >/dev/null 2>&1 && echo OTHER-VISIBLE; cat $ROOT/host-secret.txt >/dev/null 2>&1 && echo HOST-FILE-VISIBLE; true")
+[ -z "$V" ] && ok "D3c the mirror, the other session and a host file next to the working folder are not visible" || bad D3c "$V"
+umount "$JAILS/a/sources/paper.txt" && rm -f "$JAILS/a/sources/paper.txt"
+G=$(docker exec cgcp-dtest-a sh -c "test -e $ROOT/work-a/sources/paper.txt && echo STILL-THERE; true")
+[ -z "$G" ] && ok "D4 after the host unbinds it, the file is gone inside the container" || bad D4 "the file is still visible after revoke"
+exit $fail

@@ -1,0 +1,6 @@
+[Unit]
+Description=claude-in-gcp daemon fail-over check
+
+[Service]
+Type=oneshot
+ExecStart=/opt/claude-in-gcp/bin/ensure-daemon

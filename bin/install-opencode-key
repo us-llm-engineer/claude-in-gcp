@@ -1,0 +1,7 @@
+#!/bin/sh
+# Rotates the OpenCode Go key into the cloud (Secret Manager, the version pin, the VM) from OPENCODE_KEY in the env file
+# (default /mnt/c/Data/keys/.env). The logic lives in src/local/opencode-key.ts, shared with the authenticate page of the daemon
+# (Authenticate in /mcp -> claude-in-gcp). Needs `npm run build` to have been run. The key is never printed.
+set -eu
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+exec node "$ROOT/dist/local/opencode-key-cli.js" "$@"

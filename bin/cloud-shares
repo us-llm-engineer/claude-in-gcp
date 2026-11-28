@@ -1,0 +1,55 @@
+#!/bin/bash
+# Read-only shares of local folders (any project, e.g. an OneDrive archive) with the claude-in-gcp VM.
+# Which folders: shares.json next to package.json (local only), {"shares": {"<name>": "<absolute local folder>", ...}}.
+#   Override with CGCP_SHARES_FILE. Edits count within 30 s; no restart is needed.
+# How: run/shares/<name> is a symlink per share; rclone serves run/shares over SFTP on loopback, read-only, following
+#   the links; a reverse SSH forward puts the port on the VM's loopback; the VM mounts it with sshfs
+#   (cgcp-shares.service) and the agent container sees every share at /home/user/cloud-shares/local/<name>.
+# Never shared: key stores, Claude's state, Perch logins, the payments app's run folder (same rules as the file sync).
+set -u
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONF="${CGCP_SHARES_FILE:-$ROOT/shares.json}"
+LINKS="$ROOT/run/shares"
+PORT="${CGCP_SHARES_PORT:-2233}"
+RCLONE="${RCLONE_BIN:-$HOME/.local/bin/rclone}"
+mkdir -p "$LINKS"
+
+sync_links() {
+  local want
+  want=$(python3 -I - "$CONF" "$HOME" <<'PY'
+import json, os, re, sys
+conf, home = sys.argv[1], sys.argv[2]
+try: shares = json.load(open(conf)).get("shares", {})
+except FileNotFoundError: shares = {}
+except Exception as e: print(f"ERR {conf}: {e}", file=sys.stderr); sys.exit(0)
+deny_seg = {".ssh", ".gnupg", ".perch", ".perch-accounts", ".aws", ".config", ".claude"}
+for name, p in shares.items():
+    p = os.path.realpath(os.path.expanduser(str(p)))
+    bad = (not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name) or name.startswith(".") or not os.path.isdir(p) or p in ("/", home)
+           or any(s in deny_seg for s in p.split("/")) or re.search(r"(^|/)payments-app/run(/|$)", p)
+           or p.startswith(("/etc", "/root", "/proc", "/sys", "/mnt/c/Data/keys")))
+    if bad: print(f"skip share {name}: {p}", file=sys.stderr); continue
+    print(f"{name}\t{p}")
+PY
+)
+  # Add or repoint wanted links; drop the rest.
+  local keep=" "
+  while IFS=$'\t' read -r n p; do
+    [ -n "$n" ] || continue; keep+="$n "
+    [ "$(readlink "$LINKS/$n" 2>/dev/null)" = "$p" ] || ln -sfn "$p" "$LINKS/$n"
+  done <<< "$want"
+  for l in "$LINKS"/*; do [ -L "$l" ] && [[ "$keep" != *" $(basename "$l") "* ]] && rm -f "$l"; done
+}
+
+sync_links
+"$RCLONE" serve sftp "$LINKS" --addr "127.0.0.1:$PORT" --read-only --no-auth --copy-links --log-level NOTICE &
+SERVE=$!
+sleep 2
+ssh -F "$ROOT/run/ssh_config" -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -R "127.0.0.1:$PORT:127.0.0.1:$PORT" cgcp-vm &
+TUNNEL=$!
+( while sleep 30; do sync_links; done ) &
+LOOP=$!
+wait -n "$SERVE" "$TUNNEL"
+kill "$SERVE" "$TUNNEL" "$LOOP" 2>/dev/null
+exit 1

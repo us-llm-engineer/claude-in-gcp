@@ -1,0 +1,11 @@
+[Unit]
+Description=Read-only shares of local folders (shares.json) with the claude-in-gcp VM (rclone sftp + reverse SSH forward)
+After=claude-in-gcp.service
+
+[Service]
+ExecStart=/opt/claude-in-gcp/bin/cloud-shares
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target

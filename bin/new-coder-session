@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# new-coder-session FOLDER "FIRST LINE" [MODEL]
+# Creates a local Claude Code session whose VERY FIRST prompt is FIRST LINE (it names the session) followed by the standing rules in coder-first-prompt.md
+# (the authority note and the other ruling instructions; ). Prints the session id. Then: watch_session, invite.
+set -euo pipefail
+folder=${1:?usage: new-coder-session FOLDER "FIRST LINE" [MODEL]}
+first=${2:?usage: new-coder-session FOLDER "FIRST LINE" [MODEL]}
+model=${3:-haiku}
+first=$(printf '%s' "$first" | tr '\r\n' '  ')
+here=$(cd "$(dirname "$0")" && pwd)
+[ -s "$here/coder-first-prompt.md" ] || { echo "new-coder-session: $here/coder-first-prompt.md is missing" >&2; exit 2; }
+mkdir -p "$folder"
+sid=$(python3 -c 'import uuid;print(uuid.uuid4())')
+prompt="$first"$'\n\n'"$(cat "$here/coder-first-prompt.md")"
+(cd "$folder" && "${CLAUDE_BIN:-claude}" -p --session-id "$sid" --model "$model" "$prompt" >/dev/null)
+echo "$sid"

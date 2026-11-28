@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""cgcp-jail-broker: the root helper on the cloud VM that gives ONE session's container ONE source file (plan ~/.claude/plans/quick-read-delegation-passes.md, option A).
+Installed as /usr/local/libexec/cgcp-jail-broker, root-owned; the daemon's user may run it with sudo and nothing else with root. Every argument is validated here, the caller is not trusted.
+
+  plan SESSION_ID                          print the user, uid and sources folder of that session as JSON (no root needed)
+  ensure SESSION_ID                        create the session's sources folder, owned by its uid
+  grant SESSION_ID SOURCE_FILE NAME        bind the mirror file SOURCE_FILE read-only at <sources folder>/NAME (a placeholder first); asking again for the same file is a no-op
+Options: --dry-run prints the commands and runs nothing. CGCP_JAIL_ROOT and CGCP_MIRROR move the two roots (tests).
+The user name and uid are the SAME function as src/cloud/jail.ts (jailUser, jailUid); a test compares them.
+"""
+import hashlib, json, os, re, subprocess, sys
+
+JAIL_ROOT = os.environ.get("CGCP_JAIL_ROOT", "/srv/cgcp/jails")
+MIRROR = os.environ.get("CGCP_MIRROR", "/srv/cgcp/original-sources")
+SAFE_ID = re.compile(r"^[A-Za-z0-9._-]{8,80}$")
+SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def fail(msg):
+    print(f"cgcp-jail-broker: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def digest(sid):
+    if not SAFE_ID.match(sid):
+        fail("not a session id")
+    return hashlib.sha256(sid.encode()).hexdigest()
+
+
+def user_of(sid):
+    return "cj-" + digest(sid)[:10]
+
+
+def uid_of(sid):
+    return 20000 + int(digest(sid)[10:18], 16) % 40000
+
+
+def sources_dir(sid):
+    return os.path.join(JAIL_ROOT, user_of(sid), "sources")
+
+
+def run(cmd, dry):
+    if dry:
+        print(" ".join(cmd))
+        return
+    subprocess.run(cmd, check=True)
+
+
+def main(argv):
+    dry = "--dry-run" in argv
+    args = [a for a in argv if a != "--dry-run"]
+    if not args:
+        fail("usage: plan|ensure|grant SESSION_ID ...")
+    cmd, rest = args[0], args[1:]
+    if cmd == "plan" and len(rest) == 1:
+        print(json.dumps({"user": user_of(rest[0]), "uid": uid_of(rest[0]), "sources": sources_dir(rest[0])}))
+        return 0
+    if not dry and os.geteuid() != 0:
+        fail("run as root (through sudo)")
+    if cmd == "ensure" and len(rest) == 1:
+        d = sources_dir(rest[0])
+        run(["install", "-d", "-m", "0755", JAIL_ROOT], dry)
+        run(["install", "-d", "-m", "0755", "-o", str(uid_of(rest[0])), d], dry)
+        return 0
+    if cmd == "grant" and len(rest) == 3:
+        sid, source, name = rest
+        if not SAFE_NAME.match(name) or name.startswith("."):
+            fail("NAME is a plain file name (no slash, no leading dot)")
+        base = os.path.basename(source)
+        if base != source or not SAFE_NAME.match(base):
+            fail("SOURCE_FILE is a file name directly in the mirror")
+        src = os.path.join(MIRROR, base)
+        if not dry and (os.path.islink(src) or not os.path.isfile(src)):
+            fail(f"{base} is not a regular file in the mirror")
+        d, target = sources_dir(sid), os.path.join(sources_dir(sid), name)
+        run(["install", "-d", "-m", "0755", JAIL_ROOT], dry)
+        run(["install", "-d", "-m", "0755", "-o", str(uid_of(sid)), d], dry)
+        if not dry and os.path.ismount(target):
+            print(json.dumps({"granted": target, "reused": True}))
+            return 0
+        if not dry and os.path.lexists(target):
+            fail(f"{name} already exists in that session's sources folder and is not a granted source")
+        run(["install", "-m", "0444", "-o", str(uid_of(sid)), "/dev/null", target], dry)
+        run(["mount", "--bind", src, target], dry)
+        run(["mount", "-o", "remount,bind,ro", target], dry)
+        print(json.dumps({"granted": target, "reused": False}))
+        return 0
+    fail("usage: plan SESSION_ID | ensure SESSION_ID | grant SESSION_ID SOURCE_FILE NAME")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

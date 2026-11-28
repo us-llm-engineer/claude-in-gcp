@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+// Syncs a local-watched session's files to the local machine, via the claude-in-gcp daemon.
+// Usage: agent-cloud-sync <folder path> <session-name or session-id>
+
+const USAGE = "usage: agent-cloud-sync <folder path> <session-name or session-id>";
+const PORT = process.env.CGCP_PORT || "18020";
+const BASE = `http://127.0.0.1:${PORT}`;
+
+function stripTrailingSlash(p) {
+  return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
+}
+
+async function call(method, path) {
+  let res;
+  try {
+    res = await fetch(BASE + path, { method, headers: { accept: "application/json" } });
+  } catch {
+    console.error(`the claude-in-gcp daemon is not running on port ${PORT}`);
+    return { ok: false, exit: 1 };
+  }
+  const text = await res.text();
+  let body = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  if (!res.ok) {
+    const reason = body && typeof body.error === "string" ? body.error : `HTTP ${res.status}`;
+    console.error(`error: ${reason}`);
+    return { ok: false, exit: 1 };
+  }
+  return { ok: true, body };
+}
+
+async function main(argv) {
+  if (argv.length !== 2) {
+    console.error(USAGE);
+    return 2;
+  }
+  const folder = stripTrailingSlash(argv[0]);
+  const wanted = argv[1];
+
+  const listed = await call("GET", "/api/sessions");
+  if (!listed.ok) return listed.exit;
+  if (!Array.isArray(listed.body)) {
+    console.error("error: unexpected response from /api/sessions");
+    return 1;
+  }
+
+  const matches = listed.body.filter(
+    (s) =>
+      s &&
+      typeof s.folder === "string" &&
+      stripTrailingSlash(s.folder) === folder &&
+      (s.sessionId === wanted || s.title === wanted),
+  );
+  if (matches.length === 0) {
+    console.error(`no watched session in ${folder} matches "${wanted}"`);
+    return 1;
+  }
+  if (matches.length > 1) {
+    console.error(`${matches.length} sessions in ${folder} match "${wanted}"; use the session id:`);
+    for (const s of matches) {
+      console.error(`  ${s.sessionId}  ${s.title}  ${s.state}`);
+    }
+    return 1;
+  }
+
+  const session = matches[0];
+  const synced = await call("POST", `/api/sessions/${encodeURIComponent(session.sessionId)}/sync-to-local`);
+  if (!synced.ok) return synced.exit;
+  console.log(`synced ${synced.body.files} files for ${session.title} (${session.sessionId})`);
+  return 0;
+}
+
+process.exitCode = await main(process.argv.slice(2));
