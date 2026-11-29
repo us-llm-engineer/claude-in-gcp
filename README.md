@@ -8,6 +8,7 @@ Hosts a local Claude Code session on a Google Cloud VM so it carries on as if lo
 | `src/cloud/agentd.ts` | Runs on the VM: one Agent SDK runner per session |
 | `cloud/` | Image, entrypoint, provisioning, model router |
 | `bin/` | `agent-cloud-sync`, `install-opencode-key` |
+| `ui/` | React + Vite web UI for the daemon (sessions, transcript, background tasks, MCP servers, VM and sync state) and a mock daemon to run it without a VM |
 
 Build: `npm install && npm run build`. Test: `npx vitest run` (some suites skip when the optional companion tools are absent). Seven suites (44 tests: `broker-address`, `gitgate`, `handoff`, `observe.hard`, `observe.service`, `watch-ready`, `debuglog`) predate the latest session-gating changes and still expect the old behaviour; they are excluded from the default run and can be run with `CGCP_ALL_TESTS=1 npx vitest run`. Service: `systemd/claude-in-gcp.service`. After changing the code, restart the service and `POST /api/vm/redeploy`.
 
@@ -41,13 +42,47 @@ The daemon's MCP endpoint offers 17 tools:
 | The VM | `start_vm`, `terminate_vm`, `vm_status` | Start or resize the VM (it bills while running), stop it (disk and sessions are kept), show its state, link and sync health |
 | Housekeeping | `compact_after_usage_limit`, `subscribe` | Compact watched sessions after a usage limit, subscribe a Workflow project to a system of references (the same subscription the Workflow tool writes) |
 
+## Web UI
+
+`ui/` is a React + Vite single-page app that talks to the daemon over REST and a `/ws` event stream (the typed messages are in `ui/src/shared/protocol.ts`). It lists watched Claude and Perch sessions, shows a session's transcript with expandable tool calls, background tasks with a live terminal, the MCP servers of the session, the model switch, the VM menu, the sync state and usage-limit alerts.
+
+Try it without a VM or Google Cloud account, against a mock daemon with five invented sessions:
+
+```bash
+cd ui
+npm ci
+npm run build
+MOCK_PORT=18921 node mock/server.mjs     # serves ui/dist and the API on http://127.0.0.1:18921
+```
+
+Against the real daemon, build the same way and start the daemon with `CGCP_UI_DIST=$PWD/ui/dist`; it then serves the UI at `http://localhost:18020`.
+
+## Visualizations
+
+All frames come from the mock daemon (invented sessions, no real data).
+
+<table>
+<tr>
+<td width="50%"><img src="docs/preview/gcp-sessions.gif" alt="Watched sessions: Claude and Perch tabs, status badges, usage-limit alert"><br><sub>Watched sessions: Claude and Perch tabs, VM and sync badges, a usage-limit alert on a card.</sub></td>
+<td width="50%"><img src="docs/preview/gcp-search.gif" alt="Search for a session by folder and add it to the watch list"><br><sub>Search the sessions saved for a folder and add one to the watch list.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/preview/gcp-chat.gif" alt="Transcript scrolls, a prompt is typed and sent, the reply arrives"><br><sub>The chat box: scroll the transcript, open a tool call, type a prompt, send it, read the reply.</sub></td>
+<td width="50%"><img src="docs/preview/gcp-background.gif" alt="Background tasks with a streaming terminal"><br><sub>Background tasks (shell, monitor, agent) and their terminal output.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/preview/gcp-model-mcp.gif" alt="Switching the model and refreshing the MCP server list"><br><sub>Switch a session's model and refresh the state of its MCP servers.</sub></td>
+<td width="50%"></td>
+</tr>
+</table>
+
 ## Requirements and caveats
 
 - Node.js 22 or newer, `npm`.
 - A Google Cloud project with a Compute Engine VM you control, the `gcloud` CLI signed in, and SSH access to the VM. VM names, zones and keys are read from local configuration (`src/local/config.ts`) and are never committed.
 - On this computer: Mutagen (live folder sync), and for read-only shares `rclone`; on the VM: Docker and `sshfs`.
 - The optional `CGCP_PROXY_FILE` points at a second model proxy script that is copied into the VM image; without it the image build step that copies it fails, so set it or remove that line.
-- The web UI that used to ship beside the daemon is not part of this release; the daemon serves the REST API and MCP endpoint only.
+- The web UI lives in `ui/` (see below). The daemon serves its build from `CGCP_UI_DIST` (default `~/.claude/local-platform/claude-in-gcp-ui/dist`); point the variable at `ui/dist`.
 - Several suites exercise companion tools (a reference-reading system, a workflow server, a research-session server). They skip or are mocked when those tools are absent; two fixtures (`src/local/fixtures/`) are vendored so the communication-rule tests run alone.
 - Perch account failover reads a local accounts file (`group_1.accounts.json`, mode 600, gitignored). Copy the shape from `src/local/perch-accounts.ts`; no accounts are included.
 
