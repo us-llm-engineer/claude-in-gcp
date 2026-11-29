@@ -11,6 +11,36 @@ Hosts a local Claude Code session on a Google Cloud VM so it carries on as if lo
 
 Build: `npm install && npm run build`. Test: `npx vitest run` (some suites skip when the optional companion tools are absent). Seven suites (44 tests: `broker-address`, `gitgate`, `handoff`, `observe.hard`, `observe.service`, `watch-ready`, `debuglog`) predate the latest session-gating changes and still expect the old behaviour; they are excluded from the default run and can be run with `CGCP_ALL_TESTS=1 npx vitest run`. Service: `systemd/claude-in-gcp.service`. After changing the code, restart the service and `POST /api/vm/redeploy`.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  CC[Claude Code on this computer] -->|MCP, /mcp| D[local daemon :18020]
+  D -->|SSH link| V[Compute Engine VM]
+  D <-->|Mutagen live sync| V
+  subgraph VM
+    A[agentd] --> R1[Agent SDK runner<br/>one per session]
+    A --> R2[Agent SDK runner]
+  end
+  V --- A
+  D --> GW[MCP gateway<br/>the session's local MCP servers]
+  D --> SH[read-only shares<br/>rclone over a reverse SSH forward]
+```
+
+A session is moved to the VM and keeps its id, transcript and paths; the local MCP servers it used stay reachable through the gateway. `watch_session` returns only when the session is uploaded, hosted, the link is up and every MCP server of the session is connected.
+
+## MCP tools
+
+The daemon's MCP endpoint offers 17 tools:
+
+| Group | Tools | What they do |
+|---|---|---|
+| Sessions | `watch_session`, `unwatch_session`, `list_watched`, `search_sessions`, `sync_session_to_local` | Move a local session to the cloud and watch it, stop hosting it, list what is hosted, find the sessions saved for a folder, copy a cloud session back |
+| Talking to a session | `send_message`, `send_perch_message`, `interrupt_session`, `switch_session_model` | Delegate to a hosted session or send to a local one, prompt a Perch session, interrupt, change the model from the next message |
+| Reading a session | `get_session`, `view_cli`, `debug_log` | Bounded latest transcript events, the full input and output of one tool call, one filtered read of the daemon's own log |
+| The VM | `start_vm`, `terminate_vm`, `vm_status` | Start or resize the VM (it bills while running), stop it (disk and sessions are kept), show its state, link and sync health |
+| Housekeeping | `compact_after_usage_limit`, `subscribe` | Compact watched sessions after a usage limit, subscribe a Workflow project to a system of references (the same subscription the Workflow tool writes) |
+
 ## Requirements and caveats
 
 - Node.js 22 or newer, `npm`.
